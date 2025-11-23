@@ -8,6 +8,9 @@ use crate::encrypted_database;
 use crate::database;
 use crate::conversations;
 use crate::settings;
+use crate::voice_models::{VoiceModelManager, VoiceModelType, VoiceModelInfo};
+use crate::voice::{VoiceSession, VoiceEngineState};
+use crate::logger;
 use tauri::Emitter;
 
 /// Simple greeting command for testing
@@ -833,4 +836,159 @@ pub fn get_log_path(app_handle: tauri::AppHandle) -> Result<String, String> {
     crate::logger::get_log_path(&app_handle)
         .map(|p| p.to_string_lossy().to_string())
         .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// VOICE MODEL COMMANDS
+// ============================================================================
+
+/// Get all available voice models
+#[tauri::command]
+pub fn get_voice_models() -> Vec<VoiceModelInfo> {
+    VoiceModelManager::get_available_models()
+}
+
+/// Get downloaded voice models
+#[tauri::command]
+pub fn get_downloaded_voice_models(app_handle: tauri::AppHandle) -> Result<Vec<VoiceModelInfo>, String> {
+    VoiceModelManager::get_downloaded_voice_models(&app_handle)
+        .map_err(|e| e.to_string())
+}
+
+/// Check if a voice model is available
+#[tauri::command]
+pub fn is_voice_model_available(model_type: String, app_handle: tauri::AppHandle) -> Result<bool, String> {
+    let model_type = match model_type.as_str() {
+        "Whisper" => VoiceModelType::Whisper,
+        "Vad" => VoiceModelType::Vad,
+        "Tts" => VoiceModelType::Tts,
+        "SpeakerId" => VoiceModelType::SpeakerId,
+        _ => return Err(format!("Unknown voice model type: {}", model_type)),
+    };
+    
+    VoiceModelManager::is_voice_model_available(&model_type, &app_handle)
+        .map_err(|e| e.to_string())
+}
+
+/// Download a voice model
+#[tauri::command]
+pub async fn download_voice_model(
+    model_type: String,
+    app_handle: tauri::AppHandle,
+    window: tauri::Window,
+) -> Result<String, String> {
+    let model_type = match model_type.as_str() {
+        "Whisper" => VoiceModelType::Whisper,
+        "Vad" => VoiceModelType::Vad,
+        "Tts" => VoiceModelType::Tts,
+        "SpeakerId" => VoiceModelType::SpeakerId,
+        _ => return Err(format!("Unknown voice model type: {}", model_type)),
+    };
+    
+    let manager = VoiceModelManager::new()
+        .map_err(|e| e.to_string())?;
+    
+    let path = manager.download_voice_model(model_type, &app_handle, move |progress| {
+        // Emit progress event to frontend
+        window.emit("voice-model-download-progress", progress).ok();
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Delete a voice model
+#[tauri::command]
+pub async fn delete_voice_model(
+    model_type: String,
+    app_handle: tauri::AppHandle,
+) -> Result<(), String> {
+    let model_type = match model_type.as_str() {
+        "Whisper" => VoiceModelType::Whisper,
+        "Vad" => VoiceModelType::Vad,
+        "Tts" => VoiceModelType::Tts,
+        "SpeakerId" => VoiceModelType::SpeakerId,
+        _ => return Err(format!("Unknown voice model type: {}", model_type)),
+    };
+    
+    let manager = VoiceModelManager::new()
+        .map_err(|e| e.to_string())?;
+    
+    manager.delete_voice_model(model_type, &app_handle)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// ============================================================================
+// VOICE SESSION COMMANDS
+// ============================================================================
+
+/// Start a new voice session
+#[tauri::command]
+pub fn start_voice_session(session_id: String, app_handle: tauri::AppHandle, state: tauri::State<'_, VoiceEngineState>) -> Result<VoiceSession, String> {
+    logger::log_info(&format!("Starting voice session: {}", session_id));
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
+    engine_guard.start_session(session_id.clone())
+        .map_err(|e| {
+            logger::log_error(&format!("Failed to start voice session: {}", e));
+            e.to_string()
+        })
+}
+
+/// Process an audio chunk in the current voice session
+#[tauri::command]
+pub async fn process_voice_chunk(chunk: Vec<i16>, state: tauri::State<'_, VoiceEngineState>) -> Result<Vec<crate::voice::TranscriptionResult>, String> {
+    // Convert Vec<i16> to Vec<f32> for voice engine
+    let audio_f32: Vec<f32> = chunk.into_iter()
+        .map(|sample| sample as f32 / 32768.0)
+        .collect();
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
+    engine_guard.process_audio_chunk(&audio_f32)
+        .await
+        .map_err(|e| {
+            logger::log_error(&format!("Failed to process audio chunk: {}", e));
+            e.to_string()
+        })
+}
+
+/// Stop the current voice session
+#[tauri::command]
+pub fn stop_voice_session(state: tauri::State<'_, VoiceEngineState>) -> Result<(), String> {
+    logger::log_info("Stopping voice session");
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
+    engine_guard.stop_session()
+        .map_err(|e| {
+            logger::log_error(&format!("Failed to stop voice session: {}", e));
+            e.to_string()
+        })
+}
+
+/// Get current voice session status
+#[tauri::command]
+pub fn get_voice_session_status(state: tauri::State<'_, VoiceEngineState>) -> Result<crate::voice::VoiceSessionStatus, String> {
+    let engine = state.engine.clone();
+    let engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
+    Ok(engine_guard.get_status())
+}
+
+/// Synthesize speech from text
+#[tauri::command]
+pub async fn synthesize_speech(text: String, state: tauri::State<'_, VoiceEngineState>) -> Result<Vec<u8>, String> {
+    logger::log_info(&format!("TTS request for text: {}", text));
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
+    engine_guard.synthesize_speech(&text)
+        .await
+        .map_err(|e| {
+            logger::log_error(&format!("TTS synthesis failed: {}", e));
+            e.to_string()
+        })
 }

@@ -46,6 +46,11 @@ hayro = "0.4"  # Pure Rust PDF renderer for OCR
 # Voice Mode - Speech recognition and synthesis
 sherpa-rs = { version = "0.6", features = ["tts"] }
 
+# Voice Model Downloads - Archive extraction
+tar = "0.4"
+flate2 = "1.0"
+bzip2 = "0.4"
+
 # HTTP client for downloads (web search removed - Enklayve is 100% local!)
 reqwest = { version = "0.12", features = ["stream", "rustls-tls"], default-features = false }
 sha2 = "0.10"

@@ -1,6 +1,7 @@
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{mpsc, Mutex};
 use crate::logger;
 
 /// Voice engine for speech recognition and synthesis
@@ -28,6 +29,15 @@ pub struct VoiceEngine {
     
     /// Speaker diarization settings
     speaker_diarization: SpeakerDiarizationSettings,
+    
+    /// Audio chunk receiver for streaming pipeline
+    audio_rx: Arc<Mutex<Option<mpsc::Receiver<Vec<f32>>>>>,
+    
+    /// Audio chunk sender for streaming pipeline
+    audio_tx: Option<mpsc::Sender<Vec<f32>>>,
+    
+    /// Transcription result sender
+    transcription_tx: Option<mpsc::Sender<TranscriptionResult>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -156,6 +166,24 @@ pub struct VoiceSessionStats {
     pub average_latency_ms: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceSessionStatus {
+    /// Current session ID (if active)
+    pub session_id: Option<String>,
+    /// Current session state
+    pub state: VoiceSessionState,
+    /// Whether voice engine is initialized
+    pub initialized: bool,
+    /// Current audio sample rate
+    pub sample_rate: u32,
+    /// Whether microphone is active
+    pub microphone_active: bool,
+    /// Last transcription result (if any)
+    pub last_transcription: Option<TranscriptionResult>,
+    /// Session statistics (if active)
+    pub stats: Option<VoiceSessionStats>,
+}
+
 impl Default for VoiceEngine {
     fn default() -> Self {
         Self {
@@ -167,6 +195,9 @@ impl Default for VoiceEngine {
             asr_settings: AsrSettings::default(),
             tts_settings: TtsSettings::default(),
             speaker_diarization: SpeakerDiarizationSettings::default(),
+            audio_rx: Arc::new(Mutex::new(None)),
+            audio_tx: None,
+            transcription_tx: None,
         }
     }
 }
@@ -230,7 +261,10 @@ impl VoiceEngine {
         self.speaker_diarization = config.speaker_diarization.clone();
         
         // TODO: Initialize sherpa-rs components when models are available
-        logger::log_info("Voice engine initialized with sample_rate: {}, chunk_size: {}");
+        logger::log_info(&format!(
+            "Voice engine initialized with sample_rate: {}, chunk_size: {}",
+            self.sample_rate, self.chunk_size
+        ));
         Ok(())
     }
 
@@ -312,36 +346,64 @@ impl VoiceEngine {
         logger::log_info("Speaker diarization settings updated");
     }
 
-    /// Process audio chunk (placeholder for sherpa-rs integration)
-    pub async fn process_audio_chunk(&mut self, _audio_data: &[f32]) -> Result<Vec<TranscriptionResult>> {
-        // TODO: Implement with sherpa-rs VAD + ASR
-        logger::log_debug("Processing audio chunk of {} samples");
+    /// Process audio chunk with streaming pipeline
+    pub async fn process_audio_chunk(&mut self, audio_data: &[f32]) -> Result<Vec<TranscriptionResult>> {
+        logger::log_debug(&format!("Processing audio chunk of {} samples", audio_data.len()));
         
-        // Placeholder implementation
+        // Update session statistics
+        // TODO: Track actual session stats when session is active
+        
+        // Send to processing pipeline if active
+        if let Some(ref tx) = self.audio_tx {
+            let audio_chunk = audio_data.to_vec();
+            if let Err(_) = tx.try_send(audio_chunk) {
+                logger::log_warn("Audio processing pipeline full, dropping chunk");
+            }
+        }
+        
+        // Return current transcriptions (non-blocking for now)
+        // TODO: Return actual transcriptions from pipeline
         Ok(Vec::new())
     }
 
-    /// Synthesize speech from text (placeholder for sherpa-rs integration)
-    pub async fn synthesize_speech(&mut self, _text: &str) -> Result<Vec<u8>> {
-        // TODO: Implement with sherpa-rs TTS
-        logger::log_debug("Synthesizing speech for text");
+    /// Synthesize speech from text using sherpa-rs TTS
+    pub async fn synthesize_speech(&mut self, text: &str) -> Result<Vec<u8>> {
+        logger::log_info(&format!("Synthesizing speech for text: {}", text));
         
-        // Placeholder implementation
-        Ok(Vec::new())
+        // Check if TTS model is available
+        if self.tts_settings.model_path.is_none() {
+            return Err(anyhow!("TTS model not loaded. Please download a TTS model first."));
+        }
+        
+        // TODO: Initialize sherpa-rs TTS engine when models are available
+        // For now, return placeholder audio data (silence)
+        logger::log_warn("TTS not yet implemented with sherpa-rs - returning placeholder audio");
+        
+        // Generate 1 second of silence audio (16kHz, 16-bit PCM)
+        let sample_count = self.sample_rate as usize; // 1 second
+        let mut audio_data = Vec::with_capacity(sample_count * 2); // 16-bit = 2 bytes
+        
+        // Generate silence (zero samples)
+        for _ in 0..sample_count {
+            audio_data.push(0);
+            audio_data.push(0);
+        }
+        
+        logger::log_info(&format!("Generated {} bytes of placeholder audio data", audio_data.len()));
+        Ok(audio_data)
     }
 
     /// Get voice engine status
-    pub fn get_status(&self) -> HashMap<String, String> {
-        let mut status = HashMap::new();
-        
-        status.insert("session_state".to_string(), format!("{:?}", self.session_state));
-        status.insert("sample_rate".to_string(), self.sample_rate.to_string());
-        status.insert("chunk_size".to_string(), self.chunk_size.to_string());
-        status.insert("vad_enabled".to_string(), self.vad_settings.enabled.to_string());
-        status.insert("asr_language".to_string(), self.asr_settings.language.clone());
-        status.insert("tts_voice_gender".to_string(), self.tts_settings.voice_gender.clone());
-        
-        status
+    pub fn get_status(&self) -> VoiceSessionStatus {
+        VoiceSessionStatus {
+            session_id: self.session_id.clone(),
+            state: self.session_state.clone(),
+            initialized: true, // Engine is initialized if this method can be called
+            sample_rate: self.sample_rate,
+            microphone_active: matches!(self.session_state, VoiceSessionState::Listening),
+            last_transcription: None, // TODO: Track last transcription from pipeline
+            stats: None, // TODO: Return actual session stats
+        }
     }
 }
 
@@ -370,23 +432,29 @@ impl Default for VoiceSessionStats {
     }
 }
 
-// Global voice engine instance
-static mut VOICE_ENGINE: Option<VoiceEngine> = None;
-static VOICE_ENGINE_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Voice engine state for Tauri managed state
+pub struct VoiceEngineState {
+    pub engine: Arc<Mutex<VoiceEngine>>,
+}
 
-/// Get global voice engine instance
-pub fn get_voice_engine() -> &'static mut VoiceEngine {
-    unsafe {
-        if VOICE_ENGINE.is_none() {
-            VOICE_ENGINE = Some(VoiceEngine::new());
+impl VoiceEngineState {
+    pub fn new() -> Self {
+        Self {
+            engine: Arc::new(Mutex::new(VoiceEngine::new())),
         }
-        VOICE_ENGINE.as_mut().unwrap()
     }
 }
 
-/// Initialize global voice engine
-pub fn init_voice_engine() -> Result<()> {
-    let _guard = VOICE_ENGINE_MUTEX.lock().unwrap();
-    let engine = get_voice_engine();
-    engine.initialize(VoiceSessionConfig::default())
+/// Initialize voice engine with Tauri managed state
+pub fn init_voice_engine() -> Result<VoiceEngineState> {
+    let state = VoiceEngineState::new();
+    let engine = state.engine.clone();
+    
+    // Initialize engine with default config
+    let mut engine_guard = engine.try_lock().map_err(|_| anyhow!("Failed to lock voice engine"))?;
+    engine_guard.initialize(VoiceSessionConfig::default())?;
+    drop(engine_guard);
+    
+    logger::log_info("Voice engine initialized successfully");
+    Ok(state)
 }

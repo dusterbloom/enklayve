@@ -16,6 +16,7 @@ mod settings;
 mod model_cache;
 mod ocr;
 mod voice;
+mod voice_models;
 
 // Tauri commands
 mod commands;
@@ -26,12 +27,26 @@ pub fn run() {
     let model_cache = model_cache::ModelCache::new();
     
     // Initialize voice engine
-    if let Err(e) = voice::init_voice_engine() {
-        logger::log_error(&format!("Failed to initialize voice engine: {}", e));
-    }
+    let voice_engine_state = match voice::init_voice_engine() {
+        Ok(state) => {
+            logger::log_info("Voice engine initialized successfully");
+            Some(state)
+        }
+        Err(e) => {
+            logger::log_error(&format!("Failed to initialize voice engine: {}", e));
+            None
+        }
+    };
 
-    tauri::Builder::default()
-        .manage(model_cache)
+    let mut builder = tauri::Builder::default()
+        .manage(model_cache);
+    
+    // Add voice engine state if initialization succeeded
+    if let Some(voice_state) = voice_engine_state {
+        builder = builder.manage(voice_state);
+    }
+    
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -79,6 +94,16 @@ pub fn run() {
             commands::import_settings,
             commands::log_from_frontend,
             commands::get_log_path,
+            commands::get_voice_models,
+            commands::get_downloaded_voice_models,
+            commands::is_voice_model_available,
+            commands::download_voice_model,
+            commands::delete_voice_model,
+            commands::start_voice_session,
+            commands::process_voice_chunk,
+            commands::stop_voice_session,
+            commands::get_voice_session_status,
+            commands::synthesize_speech,
         ])
         .setup(|app| {
             // Initialize logger first
