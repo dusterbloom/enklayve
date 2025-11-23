@@ -999,6 +999,55 @@ pub fn update_tts_settings(settings: crate::voice::TtsSettings, state: tauri::St
     Ok(())
 }
 
+/// Start wake word detection
+#[tauri::command]
+pub fn start_wake_word_detection(
+    config: crate::voice::WakeWordSettings,
+    state: tauri::State<'_, VoiceEngineState>
+) -> Result<(), String> {
+    logger::log_info("Starting wake word detection");
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|e| format!("Voice engine is busy: {}", e))?;
+    engine_guard.initialize_wake_word_detection(config)?;
+    Ok(())
+}
+
+/// Stop wake word detection
+#[tauri::command]
+pub fn stop_wake_word_detection(state: tauri::State<'_, VoiceEngineState>) -> Result<(), String> {
+    logger::log_info("Stopping wake word detection");
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|e| format!("Voice engine is busy: {}", e))?;
+    engine_guard.stop_wake_word_detection()?;
+    Ok(())
+}
+
+/// Configure wake words
+#[tauri::command]
+pub fn configure_wake_words(
+    wake_words: Vec<String>,
+    confidence_threshold: f32,
+    state: tauri::State<'_, VoiceEngineState>
+) -> Result<(), String> {
+    logger::log_info(&format!("Configuring wake words: {:?}", wake_words));
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|e| format!("Voice engine is busy: {}", e))?;
+    
+    let config = crate::voice::WakeWordSettings {
+        enabled: true,
+        wake_words,
+        confidence_threshold,
+        buffer_duration: 3, // 3 seconds
+        model_path: None, // TODO: Add model support
+    };
+    
+    engine_guard.initialize_wake_word_detection(config)?;
+    Ok(())
+}
+
 /// Get available TTS voices
 #[tauri::command]
 pub fn get_available_tts_voices() -> Result<Vec<String>, String> {

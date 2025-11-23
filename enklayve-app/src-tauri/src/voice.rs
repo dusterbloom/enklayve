@@ -30,6 +30,9 @@ pub struct VoiceEngine {
     /// Speaker diarization settings
     speaker_diarization: SpeakerDiarizationSettings,
     
+    /// Wake word detector
+    wake_word_detector: Option<Arc<Mutex<WakeWordDetector>>>,
+    
     /// Audio chunk receiver for streaming pipeline
     audio_rx: Arc<Mutex<Option<mpsc::Receiver<Vec<f32>>>>>,
     
@@ -128,6 +131,116 @@ pub struct WakeWordEvent {
     pub timestamp: chrono::DateTime<chrono::Utc>,
     /// Audio buffer position where detected
     pub buffer_position: usize,
+}
+
+/// Wake word detector for background keyword spotting
+#[derive(Debug)]
+pub struct WakeWordDetector {
+    /// Detection is active
+    is_active: bool,
+    /// Circular audio buffer (3 seconds max)
+    buffer: CircularBuffer<f32>,
+    /// Confidence threshold for detection
+    confidence_threshold: f32,
+    /// Wake words to detect
+    wake_words: Vec<String>,
+}
+
+/// Circular buffer for ephemeral audio storage
+#[derive(Debug)]
+pub struct CircularBuffer<T> {
+    buffer: Vec<T>,
+    capacity: usize,
+    head: usize,
+    tail: usize,
+}
+
+impl<T> CircularBuffer<T> {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            buffer: Vec::with_capacity(capacity),
+            capacity,
+            head: 0,
+            tail: 0,
+        }
+    }
+    
+    pub fn push(&mut self, item: T) {
+        if self.buffer.len() < self.capacity {
+            self.buffer.push(item);
+        } else {
+            // Overwrite oldest data
+            self.buffer[self.tail] = item;
+            self.tail = (self.tail + 1) % self.capacity;
+        }
+    }
+    
+    pub fn as_slice(&self) -> &[T] {
+        if self.head <= self.tail {
+            &self.buffer[self.head..self.tail]
+        } else {
+            &self.buffer[self.head..]
+                .iter()
+                .chain(&self.buffer[..self.tail])
+                .collect::<Vec<_>>()
+                .as_slice()
+        }
+    }
+    
+    pub fn clear(&mut self) {
+        self.buffer.clear();
+        self.head = 0;
+        self.tail = 0;
+    }
+}
+
+impl WakeWordDetector {
+    /// Create new wake word detector
+    pub fn new(config: WakeWordSettings) -> Result<Self> {
+        Ok(Self {
+            is_active: false,
+            buffer: CircularBuffer::new((config.buffer_duration as usize) * 16000), // 16kHz sample rate
+            confidence_threshold: config.confidence_threshold,
+            wake_words: config.wake_words,
+        })
+    }
+    
+    /// Start wake word detection
+    pub fn start(&mut self) -> Result<()> {
+        self.is_active = true;
+        self.buffer.clear();
+        logger::log_info("Wake word detection started");
+        Ok(())
+    }
+    
+    /// Stop wake word detection
+    pub fn stop(&mut self) -> Result<()> {
+        self.is_active = false;
+        self.buffer.clear();
+        logger::log_info("Wake word detection stopped");
+        Ok(())
+    }
+    
+    /// Process audio chunk for wake word detection
+    pub fn process_audio_chunk(&mut self, audio_data: &[f32]) -> Option<WakeWordEvent> {
+        if !self.is_active {
+            return None;
+        }
+        
+        // Add audio to circular buffer
+        for &sample in audio_data {
+            self.buffer.push(sample);
+        }
+        
+        // TODO: Run keyword detection on buffer
+        // For now, return None (will implement actual detection)
+        None
+    }
+    
+    /// Check if wake word detection is active
+    pub fn is_active(&self) -> bool {
+        self.is_active
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -369,6 +482,51 @@ impl VoiceEngine {
     pub fn update_tts_settings(&mut self, settings: TtsSettings) {
         self.tts_settings = settings;
         logger::log_info("TTS settings updated");
+    }
+
+    /// Initialize wake word detection
+    pub fn initialize_wake_word_detection(&mut self, config: WakeWordSettings) -> Result<()> {
+        logger::log_info("Initializing wake word detection");
+        
+        // Create wake word detector
+        let detector = WakeWordDetector::new(config)?;
+        self.wake_word_detector = Some(Arc::new(Mutex::new(detector)));
+        
+        logger::log_info(&format!(
+            "Wake word detection initialized with {} wake words",
+            config.wake_words.len()
+        ));
+        
+        Ok(())
+    }
+
+    /// Stop wake word detection
+    pub fn stop_wake_word_detection(&mut self) -> Result<()> {
+        logger::log_info("Stopping wake word detection");
+        
+        // Stop background processing
+        if let Some(detector) = self.wake_word_detector.take() {
+            let mut detector_guard = detector.lock().map_err(|_| "Failed to lock wake word detector")?;
+            detector_guard.stop();
+        }
+        
+        logger::log_info("Wake word detection stopped");
+        Ok(())
+    }
+
+    /// Process audio chunk for wake word detection
+    pub fn process_wake_word_audio(&mut self, audio_data: &[f32]) -> Option<WakeWordEvent> {
+        if let Some(detector) = &self.wake_word_detector {
+            let mut detector_guard = detector.lock().map_err(|_| "Failed to lock wake word detector")?;
+            detector_guard.process_audio_chunk(audio_data)
+        } else {
+            None
+        }
+    }
+
+    /// Check if wake word detection is active
+    pub fn is_wake_word_detection_active(&self) -> bool {
+        self.wake_word_detector.is_some()
     }
 
     /// Update speaker diarization settings

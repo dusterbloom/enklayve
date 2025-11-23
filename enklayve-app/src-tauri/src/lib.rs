@@ -107,6 +107,9 @@ pub fn run() {
             commands::update_tts_settings,
             commands::get_available_tts_voices,
             commands::validate_tts_settings,
+            commands::start_wake_word_detection,
+            commands::stop_wake_word_detection,
+            commands::configure_wake_words,
             commands::synthesize_speech,
         ])
         .setup(|app| {
