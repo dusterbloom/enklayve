@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, message } from "@tauri-apps/plugin-dialog";
+import VoiceInput from "./components/VoiceInput"; // Import VoiceInput component
 import "./App.css";
 
 interface DocumentMetadata {
@@ -43,6 +44,10 @@ function App() {
   const [currentConversationId, setCurrentConversationId] = useState<number | null>(null);
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
+
+  // Voice Input state
+  const [voiceTranscription, setVoiceTranscription] = useState<string>("");
+  const [isVoiceRecording, setIsVoiceRecording] = useState(false);
 
   // Model download state
   const [isDownloading, setIsDownloading] = useState(false);
@@ -681,12 +686,16 @@ function App() {
               <input
                 type="text"
                 placeholder="Ask a question..."
-                value={question}
+                value={isVoiceRecording ? voiceTranscription : question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleAskQuestion()}
-                disabled={loading}
+                disabled={loading || isVoiceRecording}
               />
-              <button onClick={handleAskQuestion} disabled={loading}>
+              <VoiceInput
+                onTranscription={setVoiceTranscription}
+                onRecordingStatusChange={setIsVoiceRecording}
+              />
+              <button onClick={handleAskQuestion} disabled={loading || isVoiceRecording}>
                 Ask
               </button>
             </div>

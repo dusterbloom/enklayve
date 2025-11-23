@@ -491,6 +491,31 @@ body {
   cursor: not-allowed;
 }
 
+.voice-input-button {
+  padding: 12px 24px;
+  background: #6a0dad; /* Purple color for voice button */
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s;
+  white-space: nowrap;
+}
+
+.voice-input-button:hover:not(:disabled) {
+  background: #8a2be2; /* Lighter purple on hover */
+}
+
+.voice-input-button.recording {
+  background: var(--danger); /* Red when recording */
+}
+
+.voice-input-button.recording:hover {
+  background: #dc2626; /* Darker red on hover when recording */
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

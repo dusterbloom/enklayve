@@ -15,6 +15,7 @@ mod conversations;
 mod settings;
 mod model_cache;
 mod ocr;
+mod voice;
 
 // Tauri commands
 mod commands;
@@ -23,6 +24,11 @@ mod commands;
 pub fn run() {
     // Initialize model cache
     let model_cache = model_cache::ModelCache::new();
+    
+    // Initialize voice engine
+    if let Err(e) = voice::init_voice_engine() {
+        logger::log_error(&format!("Failed to initialize voice engine: {}", e));
+    }
 
     tauri::Builder::default()
         .manage(model_cache)
