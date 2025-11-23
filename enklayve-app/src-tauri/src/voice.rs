@@ -85,13 +85,13 @@ pub struct AsrSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TtsSettings {
     /// Text-to-Speech model path
-    model_path: Option<String>,
+    pub model_path: Option<String>,
     /// Voice gender (male, female, neutral)
-    voice_gender: String,
+    pub voice_gender: String,
     /// Speaking rate (0.1 to 2.0)
-    speaking_rate: f32,
+    pub speaking_rate: f32,
     /// Voice pitch (0.0 to 2.0)
-    pitch: f32,
+    pub pitch: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -332,6 +332,11 @@ impl VoiceEngine {
     pub fn update_asr_settings(&mut self, settings: AsrSettings) {
         self.asr_settings = settings;
         logger::log_info("ASR settings updated");
+    }
+
+    /// Get current TTS settings
+    pub fn get_tts_settings(&self) -> TtsSettings {
+        self.tts_settings.clone()
     }
 
     /// Update TTS settings

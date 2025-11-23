@@ -103,6 +103,10 @@ pub fn run() {
             commands::process_voice_chunk,
             commands::stop_voice_session,
             commands::get_voice_session_status,
+            commands::get_tts_settings,
+            commands::update_tts_settings,
+            commands::get_available_tts_voices,
+            commands::validate_tts_settings,
             commands::synthesize_speech,
         ])
         .setup(|app| {

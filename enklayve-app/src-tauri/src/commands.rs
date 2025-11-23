@@ -9,7 +9,7 @@ use crate::database;
 use crate::conversations;
 use crate::settings;
 use crate::voice_models::{VoiceModelManager, VoiceModelType, VoiceModelInfo};
-use crate::voice::{VoiceSession, VoiceEngineState};
+use crate::voice::{VoiceSession, VoiceEngineState, TtsSettings};
 use crate::logger;
 use tauri::Emitter;
 
@@ -976,6 +976,73 @@ pub fn get_voice_session_status(state: tauri::State<'_, VoiceEngineState>) -> Re
     let engine = state.engine.clone();
     let engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
     Ok(engine_guard.get_status())
+}
+
+/// Get current TTS settings
+#[tauri::command]
+pub fn get_tts_settings(state: tauri::State<'_, VoiceEngineState>) -> Result<crate::voice::TtsSettings, String> {
+    logger::log_info("Getting TTS settings");
+    
+    let engine = state.engine.clone();
+    let engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
+    Ok(engine_guard.get_tts_settings())
+}
+
+/// Update TTS settings
+#[tauri::command]
+pub fn update_tts_settings(settings: crate::voice::TtsSettings, state: tauri::State<'_, VoiceEngineState>) -> Result<(), String> {
+    logger::log_info(&format!("Updating TTS settings: {:?}", settings));
+    
+    let engine = state.engine.clone();
+    let mut engine_guard = engine.try_lock().map_err(|_| "Voice engine is busy".to_string())?;
+    engine_guard.update_tts_settings(settings);
+    Ok(())
+}
+
+/// Get available TTS voices
+#[tauri::command]
+pub fn get_available_tts_voices() -> Result<Vec<String>, String> {
+    logger::log_info("Getting available TTS voices");
+    
+    // For now, return basic voice options
+    // In the future, this could be dynamic based on the model
+    let voices = vec![
+        "male".to_string(),
+        "female".to_string(), 
+        "neutral".to_string(),
+    ];
+    
+    Ok(voices)
+}
+
+/// Validate TTS settings
+#[tauri::command]
+pub fn validate_tts_settings(settings: crate::voice::TtsSettings) -> Result<Vec<String>, String> {
+    logger::log_info(&format!("Validating TTS settings: {:?}", settings));
+    
+    let mut errors = Vec::new();
+    
+    // Validate speaking rate (0.1 to 2.0)
+    if settings.speaking_rate < 0.1 || settings.speaking_rate > 2.0 {
+        errors.push("Speaking rate must be between 0.1 and 2.0".to_string());
+    }
+    
+    // Validate pitch (0.0 to 2.0)
+    if settings.pitch < 0.0 || settings.pitch > 2.0 {
+        errors.push("Pitch must be between 0.0 and 2.0".to_string());
+    }
+    
+    // Validate voice gender
+    let valid_genders = vec!["male", "female", "neutral"];
+    if !valid_genders.contains(&settings.voice_gender.as_str()) {
+        errors.push("Voice gender must be 'male', 'female', or 'neutral'".to_string());
+    }
+    
+    if errors.is_empty() {
+        Ok(vec![])
+    } else {
+        Ok(errors)
+    }
 }
 
 /// Synthesize speech from text

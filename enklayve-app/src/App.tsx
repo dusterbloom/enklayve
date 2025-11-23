@@ -2,8 +2,11 @@ import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, message } from "@tauri-apps/plugin-dialog";
-import VoiceInput from "./components/VoiceInput"; // Import VoiceInput component
+import VoiceInput from "./components/VoiceInput";
+import VoiceSettings from "./components/VoiceSettings";
+import VoiceControls from "./components/VoiceControls";
 import "./App.css";
+import "./styles/voice.css";
 
 interface DocumentMetadata {
   id: number;
@@ -14,9 +17,6 @@ interface DocumentMetadata {
   size_bytes: number;
   chunks_count: number;
 }
-
-// Removed unused interfaces: ModelInfo, HardwareProfile, ModelRecommendation
-// These are only needed internally for auto-download logic
 
 interface ConversationSummary {
   id: number;
@@ -33,6 +33,17 @@ interface DownloadProgress {
   speed_mbps: number;
 }
 
+interface VoiceModel {
+  model_type: string;
+  name: string;
+  path: string;
+  size_bytes: number;
+  size_mb: number;
+  description: string;
+  download_url: string;
+  is_available: boolean;
+}
+
 function App() {
   const [question, setQuestion] = useState<string>("");
   const [messages, setMessages] = useState<{role: string; content: string}[]>([]);
@@ -45,11 +56,26 @@ function App() {
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
-  // Voice Input state
+  const [toast, setToast] = useState<{message: string; type: 'success' | 'error'} | null>(null);
+
+  // Helper function to show toast notifications
+  function showToast(message: string, type: 'success' | 'error' = 'error') {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3000); // Hide after 3 seconds
+  }
+
+  // Voice Input & Control states
   const [voiceTranscription, setVoiceTranscription] = useState<string>("");
   const [isVoiceRecording, setIsVoiceRecording] = useState(false);
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
 
-  // Model download state
+  // Voice Model Management States
+  const [voiceModels, setVoiceModels] = useState<VoiceModel[]>([]);
+  const [voiceDownloadProgress, setVoiceDownloadProgress] = useState<{[key: string]: number}>({});
+  const [isVoiceModelDownloading, setIsVoiceModelDownloading] = useState(false);
+  const [activeVoiceModelDownloads, setActiveVoiceModelDownloads] = useState<Set<string>>(new Set());
+
+  // LLM Model download state
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
   const [activeDownloads, setActiveDownloads] = useState<Set<string>>(new Set());
@@ -65,10 +91,29 @@ function App() {
     checkAndDownloadModel();
     loadDocuments();
     loadConversations();
+    loadVoiceModels();
 
     // Listen for download progress
     const unlistenDownload = listen<DownloadProgress>('download-progress', (event) => {
       setDownloadProgress(event.payload);
+    });
+
+    // Listen for voice model download progress
+    const unlistenVoiceDownload = listen<any>('voice-model-download-progress', (event) => {
+      const progress = event.payload as any;
+      setVoiceDownloadProgress(prev => ({
+        ...prev,
+        [progress.model_name]: progress.percentage
+      }));
+      setActiveVoiceModelDownloads(prev => new Set(prev).add(progress.model_name));
+      if (progress.percentage >= 100) {
+        // Once download is 100%, consider it no longer actively downloading for this specific model
+        setActiveVoiceModelDownloads(prev => {
+          const newSet = new Set(prev);
+          newSet.delete(progress.model_name);
+          return newSet;
+        });
+      }
     });
 
     // Listen for OCR progress
@@ -83,9 +128,74 @@ function App() {
 
     return () => {
       unlistenDownload.then(fn => fn());
+      unlistenVoiceDownload.then(fn => fn());
       unlistenOcr.then(fn => fn());
     };
   }, []);
+
+  async function loadVoiceModels() {
+    try {
+      const models = await invoke<VoiceModel[]>('get_voice_models');
+      setVoiceModels(models);
+      // Update voice model downloading status based on actual downloads
+      const downloadingModels = models.filter(m => activeVoiceModelDownloads.has(m.name) && !m.is_available);
+      setIsVoiceModelDownloading(downloadingModels.length > 0);
+    } catch (error) {
+      console.error('Failed to load voice models:', error);
+    }
+  };
+
+  async function downloadVoiceModel(modelType: string) {
+    try {
+      setIsVoiceModelDownloading(true);
+      setActiveVoiceModelDownloads(prev => new Set(prev).add(modelType)); // Add to active downloads
+      await invoke('download_voice_model', { modelType });
+      await loadVoiceModels(); // Refresh models after download
+    } catch (error) {
+      console.error('Failed to download voice model:', error);
+      alert(`Failed to download voice model: ${error}`);
+    } finally {
+      setActiveVoiceModelDownloads(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(modelType); // Remove from active downloads regardless of success/failure
+        return newSet;
+      });
+      setIsVoiceModelDownloading(false);
+    }
+  };
+
+  async function deleteVoiceModel(modelType: string) {
+    if (!confirm('Are you sure you want to delete this voice model?')) {
+      return;
+    }
+
+    try {
+      await invoke('delete_voice_model', { modelType });
+      await loadVoiceModels(); // Refresh models after deletion
+    } catch (error) {
+      console.error('Failed to delete voice model:', error);
+      alert(`Failed to delete voice model: ${error}`);
+    }
+  };
+
+  async function handleSpeak(text: string) {
+    if (!text.trim()) return;
+
+    try {
+      setLoading(true);
+      const audioBase64 = await invoke<string>("synthesize_speech", { text });
+      const audioBlob = await fetch(`data:audio/wav;base64,${audioBase64}`).then(res => res.blob());
+      const audioUrl = URL.createObjectURL(audioBlob);
+      const audio = new Audio(audioUrl);
+      audio.play();
+      showToast('Synthesizing speech...', 'success');
+    } catch (error) {
+      console.error("Failed to synthesize speech:", error);
+      showToast(`Failed to synthesize speech: ${error}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function checkAndDownloadModel() {
     try {
@@ -398,6 +508,11 @@ function App() {
 
   return (
     <div className="app">
+      {toast && (
+        <div className={`toast ${toast.type}`}>
+          {toast.message}
+        </div>
+      )}
       <aside className="sidebar">
         <div className="sidebar-header">
           <input
@@ -413,6 +528,9 @@ function App() {
           <div className="header-actions">
             <button className="theme-toggle" onClick={toggleTheme}>
               {isDarkMode ? "Light" : "Dark"}
+            </button>
+            <button className="settings-button" onClick={() => setShowVoiceSettings(true)}>
+              Voice Settings
             </button>
             <button className="settings-button" onClick={setupEncryption}>
               Encrypt
@@ -445,6 +563,29 @@ function App() {
             </button>
           </div>
         </div>
+
+        {/* Voice Settings Modal */}
+        {showVoiceSettings && (
+          <div className="modal-overlay">
+            <div className="modal-content voice-settings-modal">
+              <div className="voice-settings-header">
+                <h2>Voice Settings</h2>
+                <button className="close-button" onClick={() => setShowVoiceSettings(false)}>&times;</button>
+              </div>
+              <div className="voice-settings-content">
+                <VoiceSettings
+                  voiceModels={voiceModels}
+                  downloadProgress={voiceDownloadProgress}
+                  isDownloading={isVoiceModelDownloading}
+                  activeDownloads={activeVoiceModelDownloads}
+                  onDownloadModel={downloadVoiceModel}
+                  onDeleteModel={deleteVoiceModel}
+                  onLoadModels={loadVoiceModels}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Conversation History */}
         <div className="conversations-section">
@@ -592,6 +733,12 @@ function App() {
       </aside>
 
       <main className="main-content">
+        {/* VoiceInput is now a non-rendering component that handles audio stream */}
+        <VoiceInput
+          onTranscription={setVoiceTranscription}
+          isRecording={isVoiceRecording}
+          isWhisperModelAvailable={voiceModels.some(m => m.model_type === 'Whisper' && m.is_available)}
+        />
         {isDownloading ? (
           <div className="loading-overlay">
             <div className="loading-content">
@@ -682,23 +829,34 @@ function App() {
           </div>
 
           <div className="input-area">
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", width: "100%" }}>
-              <input
-                type="text"
-                placeholder="Ask a question..."
-                value={isVoiceRecording ? voiceTranscription : question}
-                onChange={(e) => setQuestion(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleAskQuestion()}
-                disabled={loading || isVoiceRecording}
-              />
-              <VoiceInput
-                onTranscription={setVoiceTranscription}
-                onRecordingStatusChange={setIsVoiceRecording}
-              />
-              <button onClick={handleAskQuestion} disabled={loading || isVoiceRecording}>
-                Ask
-              </button>
-            </div>
+                        <VoiceControls
+                          isRecording={isVoiceRecording}
+                          onStartRecording={async () => {
+                            try {
+                              await invoke('start_voice_session');
+                              setVoiceTranscription('');
+                              setIsVoiceRecording(true);
+                              showToast('Voice session started.', 'success');
+                            } catch (error) {
+                              console.error("Failed to start voice session:", error);
+                              if (typeof error === 'string' && error.includes('already active')) {
+                                showToast('Voice session is already active.', 'error');
+                              } else {
+                                showToast(`Failed to start voice session: ${error}`, 'error');
+                              }
+                            }
+                          }}
+                          onStopRecording={async () => {
+                            await invoke('stop_voice_session');
+                            setIsVoiceRecording(false);
+                          }}
+                          transcription={voiceTranscription}
+                          onSpeak={handleSpeak}
+                          onAskQuestion={handleAskQuestion}
+                          question={question}
+                          setQuestion={setQuestion}
+                          isLoading={loading}
+                        />
           </div>
           </div>
         )}

@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
 use crate::downloads::{ModelDownloader, DownloadProgress};
 use crate::logger;
-use std::fs::File;
-use std::io::BufReader;
 
 /// Voice model types for speech processing
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -247,7 +245,7 @@ impl VoiceModelManager {
         Ok(model_path)
     }
 
-    /// Extract .tar.bz2 archives if needed
+    /// Extract .tar.bz2 archives with streaming to avoid memory corruption
     pub fn extract_tar_bz2(
         &self,
         file_path: &Path,
@@ -261,25 +259,22 @@ impl VoiceModelManager {
                 models_dir.display()
             ));
             
-            // Open the compressed file
-            let file = File::open(file_path)
-                .map_err(|e| anyhow!("Failed to open archive file: {}", e))?;
-            let reader = BufReader::new(file);
+            // Open the .tar.bz2 file
+            let file = std::fs::File::open(file_path)
+                .map_err(|e| anyhow!("Failed to open archive file {}: {}", file_path.display(), e))?;
+            let reader = std::io::BufReader::new(file);
             
-            // Decompress bzip2
+            // Create BZip2 decompressor
             let decompressor = bzip2::bufread::BzDecoder::new(reader);
-            
-            // Extract tar archive
             let mut archive = tar::Archive::new(decompressor);
+            
+            // Extract with streaming to avoid memory corruption
             archive.unpack(models_dir)
-                .map_err(|e| anyhow!("Failed to extract archive: {}", e))?;
+                .map_err(|e| anyhow!("Failed to extract archive {}: {}", file_path.display(), e))?;
             
-            logger::log_info(&format!(
-                "Successfully extracted archive: {}",
-                file_path.display()
-            ));
+            logger::log_info(&format!("Successfully extracted archive: {}", file_path.display()));
             
-            // Remove the archive file after extraction
+            // Remove the archive file after successful extraction
             std::fs::remove_file(file_path)
                 .map_err(|e| anyhow!("Failed to remove archive file: {}", e))?;
             
