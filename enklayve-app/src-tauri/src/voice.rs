@@ -105,6 +105,32 @@ pub struct SpeakerDiarizationSettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WakeWordSettings {
+    /// Wake word detection enabled
+    pub enabled: bool,
+    /// Wake words to detect
+    pub wake_words: Vec<String>,
+    /// Detection confidence threshold (0.0 to 1.0)
+    pub confidence_threshold: f32,
+    /// Background listening buffer duration in seconds
+    pub buffer_duration: u32,
+    /// Keyword spotting model path
+    pub model_path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WakeWordEvent {
+    /// Detected wake word
+    pub wake_word: String,
+    /// Detection confidence score
+    pub confidence: f32,
+    /// Detection timestamp
+    pub timestamp: chrono::DateTime<chrono::Utc>,
+    /// Audio buffer position where detected
+    pub buffer_position: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VoiceSession {
     /// Unique session identifier
     pub id: String,

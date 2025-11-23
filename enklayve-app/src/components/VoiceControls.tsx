@@ -26,13 +26,6 @@ const VoiceControls: React.FC<VoiceControlsProps> = ({
 }) => {
   const [ttsInput, setTtsInput] = React.useState('');
 
-  const handleSpeak = () => {
-    if (ttsInput.trim()) {
-      onSpeak(ttsInput);
-      setTtsInput('');
-    }
-  };
-
   return (
     <div className="voice-controls-container">
       <div className="voice-controls-header">
@@ -68,7 +61,7 @@ const VoiceControls: React.FC<VoiceControlsProps> = ({
           placeholder="Type text to speak..."
           disabled={isRecording} // Disable TTS input during recording
         />
-        <button onClick={handleSpeak} disabled={!ttsInput.trim() || isRecording}>Speak</button> {/* Disable Speak button during recording */}
+        <button onClick={() => onSpeak(ttsInput)} disabled={!ttsInput.trim() || isRecording}>Speak</button> {/* Disable Speak button during recording */}
       </div>
 
       {/* New chat input area */}

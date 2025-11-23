@@ -5,6 +5,7 @@ import { open, message } from "@tauri-apps/plugin-dialog";
 import VoiceInput from "./components/VoiceInput";
 import VoiceSettings from "./components/VoiceSettings";
 import VoiceControls from "./components/VoiceControls";
+import AudioPlayer from "./components/AudioPlayer";
 import "./App.css";
 import "./styles/voice.css";
 
@@ -55,6 +56,7 @@ function App() {
   const [currentConversationId, setCurrentConversationId] = useState<number | null>(null);
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
 
   const [toast, setToast] = useState<{message: string; type: 'success' | 'error'} | null>(null);
 
@@ -185,9 +187,8 @@ function App() {
       setLoading(true);
       const audioBase64 = await invoke<string>("synthesize_speech", { text });
       const audioBlob = await fetch(`data:audio/wav;base64,${audioBase64}`).then(res => res.blob());
-      const audioUrl = URL.createObjectURL(audioBlob);
-      const audio = new Audio(audioUrl);
-      audio.play();
+      const newAudioUrl = URL.createObjectURL(audioBlob);
+      setAudioUrl(newAudioUrl);
       showToast('Synthesizing speech...', 'success');
     } catch (error) {
       console.error("Failed to synthesize speech:", error);
@@ -827,6 +828,7 @@ function App() {
               </>
             )}
           </div>
+           <AudioPlayer audioUrl={audioUrl} />
 
           <div className="input-area">
                         <VoiceControls
